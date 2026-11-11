@@ -85,3 +85,16 @@ class Session:
         if self.calibration is None:
             return None
         return self.calibration.px_to_unit(m.length_px)
+
+    def q_value(self, m: Measurement) -> float | None:
+        """Return length / width for a complete pair, displayed on its length row."""
+        if m.pair_id is None or m.pair_role != "length":
+            return None
+        width = next(
+            (candidate for candidate in self.measurements
+             if candidate.pair_id == m.pair_id and candidate.pair_role == "width"),
+            None,
+        )
+        if width is None or width.length_px <= 0:
+            return None
+        return m.length_px / width.length_px

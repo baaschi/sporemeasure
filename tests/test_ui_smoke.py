@@ -132,7 +132,85 @@ def test_dragging_a_handle_edits_the_line_and_undo_restores(qtbot, win, ruler_im
 
     win.doc.undo_stack.undo()
     assert m.p2[0] == pytest.approx(500, abs=1)
-    assert win.panel.table.item(0, 1).text().startswith("100.")
+    assert win.panel.table.item(0, 2).text().startswith("100.")
+
+
+def test_pairing_measurements_shows_q_and_tracks_undo(qtbot, win, ruler_image, monkeypatch):
+    open_and_calibrate(qtbot, win, ruler_image)
+    win._set_tool(Mode.MEASURE)
+    drag(qtbot, win, (100, 400), (500, 400))
+    drag(qtbot, win, (200, 450), (400, 450))
+    win.panel.select_ids([1, 2])
+    assert win.panel.selected_ids() == [1, 2]
+    monkeypatch.setattr(
+        "sporemeasure.ui.measurements_panel.QInputDialog.getItem",
+        lambda *args: ("#1 (100.00 µm)", True),
+    )
+
+    win.panel._pair_selected()
+
+    length, width = win.doc.session.measurements
+    assert (length.pair_id, length.pair_role) == (1, "length")
+    assert (width.pair_id, width.pair_role) == (1, "width")
+    assert win.panel.table.item(0, 1).text() == "#1 Length"
+    assert win.panel.table.item(1, 1).text() == "#1 Width"
+    assert win.panel.table.item(0, 4).text() == "2.00"
+    assert win.panel.table.item(1, 4).text() == ""
+    assert "Basic Notation: 100–100 × 50–50 µm" in win.panel.stats.text()
+    assert "Average size: 100 × 50 µm" in win.panel.stats.text()
+    assert "Average Q: 2.00" in win.panel.stats.text()
+
+    win.doc.undo_stack.undo()
+    assert length.pair_id is None and width.pair_id is None
+    win.doc.undo_stack.redo()
+    win.doc.remove_lines([width.id])
+    assert length.pair_id is None and length.pair_role is None
+    win.doc.undo_stack.undo()
+    assert win.doc.session.q_value(length) == pytest.approx(2.0)
+
+
+def test_grouped_summary_uses_dimension_ranges_and_average_q(qtbot, win, ruler_image):
+    open_and_calibrate(qtbot, win, ruler_image)
+    session = win.doc.session
+    measurements = [
+        win.doc.add_line((0, 0), (48, 0)),
+        win.doc.add_line((0, 0), (0, 40)),
+        win.doc.add_line((0, 0), (60, 0)),
+        win.doc.add_line((0, 0), (0, 32)),
+    ]
+    win.doc.pair_measurements(measurements[0].id, measurements[1].id)
+    win.doc.pair_measurements(measurements[2].id, measurements[3].id)
+
+    summary = win.panel.stats.text()
+    assert "n = 2 pairs · Basic Notation: 12–15 × 8–10 µm" in summary
+    assert "Average size: 13.5 × 9 µm" in summary
+    assert "Average Q: 1.54" in summary
+    assert session.q_value(measurements[0]) == pytest.approx(1.2)
+
+
+def test_menu_action_tooltips_include_shortcuts(win):
+    actions = [win.a_open, win.a_undo, win.a_redo, *win.tool_actions.values()]
+    for action in actions:
+        shortcut = action.shortcut().toString()
+        assert shortcut
+        assert shortcut in action.toolTip()
+
+
+def test_dragging_line_body_moves_both_endpoints_and_undo_restores(qtbot, win, ruler_image):
+    open_and_calibrate(qtbot, win, ruler_image)
+    win._set_tool(Mode.MEASURE)
+    drag(qtbot, win, (100, 400), (500, 400))
+    m = win.doc.session.measurements[0]
+    win._set_tool(Mode.SELECT)
+
+    drag(qtbot, win, (300, 400), (300, 430))
+
+    assert m.p1 == pytest.approx((100, 430), abs=1)
+    assert m.p2 == pytest.approx((500, 430), abs=1)
+    assert win.doc.session.length_unit(m) == pytest.approx(100, rel=0.01)
+    win.doc.undo_stack.undo()
+    assert m.p1 == pytest.approx((100, 400), abs=1)
+    assert m.p2 == pytest.approx((500, 400), abs=1)
 
 
 def test_delete_and_undo(qtbot, win, ruler_image):
@@ -235,7 +313,7 @@ def test_no_calibration_means_pixels_and_no_scale_bar(qtbot, win, ruler_image):
     win._set_tool(Mode.MEASURE)
     drag(qtbot, win, (100, 400), (500, 400))
     assert not win.canvas._scale_bar.isVisible()
-    assert win.panel.table.item(0, 1).text() == "–"
+    assert win.panel.table.item(0, 2).text() == "–"
     assert "px" in win.panel.stats.text()
     item = next(iter(win.canvas._items.values()))
     assert item.label._text.endswith("px")

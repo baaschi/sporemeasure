@@ -14,6 +14,9 @@ HEADER = [
     "y2_px",
     "length_px",
     "length_um",
+    "pair_id",
+    "pair_role",
+    "q",
     "calibration",
     "note",
 ]
@@ -37,6 +40,9 @@ def export_csv(path: str | Path, session: Session) -> None:
                     f"{m.p2[1]:.2f}",
                     f"{m.length_px:.3f}",
                     "" if length_um is None else f"{length_um:.4f}",
+                    "" if m.pair_id is None else m.pair_id,
+                    m.pair_role or "",
+                    "" if (q := session.q_value(m)) is None else f"{q:.4f}",
                     cal.name if cal else "",
                     m.note,
                 ]

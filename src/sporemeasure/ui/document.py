@@ -140,7 +140,21 @@ class Document(QObject):
         found = [(i, m) for i, m in enumerate(self.session.measurements) if m.id in ids]
         if not found:
             return
+        removed_pair_ids = {m.pair_id for _, m in found if m.pair_id is not None}
+        remaining_pairs = [
+            m for m in self.session.measurements if m.id not in ids and m.pair_id in removed_pair_ids
+        ]
         self.undo_stack.beginMacro("Delete lines" if len(found) > 1 else f"Delete line #{found[0][1].id}")
+        for m in remaining_pairs:
+            self.undo_stack.push(
+                _SetFields(
+                    self,
+                    m.id,
+                    {"pair_id": m.pair_id, "pair_role": m.pair_role},
+                    {"pair_id": None, "pair_role": None},
+                    f"Unpair line #{m.id}",
+                )
+            )
         for index, m in reversed(found):
             self.undo_stack.push(_Remove(self, m, index))
         self.undo_stack.endMacro()
@@ -152,6 +166,63 @@ class Document(QObject):
         self.undo_stack.push(
             _SetFields(self, mid, {"p1": m.p1, "p2": m.p2}, {"p1": p1, "p2": p2}, f"Move line #{mid}")
         )
+
+    def pair_measurements(self, length_id: int, width_id: int) -> None:
+        if length_id == width_id:
+            return
+        length, width = self.session.find(length_id), self.session.find(width_id)
+        if length is None or width is None:
+            return
+        old_pair_ids = {m.pair_id for m in (length, width) if m.pair_id is not None}
+        affected = [
+            m for m in self.session.measurements
+            if m.id in (length_id, width_id) or m.pair_id in old_pair_ids
+        ]
+        assignments = {
+            length_id: {"pair_id": length_id, "pair_role": "length"},
+            width_id: {"pair_id": length_id, "pair_role": "width"},
+        }
+        changes = []
+        for m in affected:
+            new = assignments.get(m.id, {"pair_id": None, "pair_role": None})
+            old = {key: getattr(m, key) for key in new}
+            if old != new:
+                changes.append((m.id, old, new))
+        if not changes:
+            return
+        self.undo_stack.beginMacro(f"Pair lines #{length_id} and #{width_id}")
+        for mid, old, new in changes:
+            self.undo_stack.push(_SetFields(self, mid, old, new, f"Pair line #{mid}"))
+        self.undo_stack.endMacro()
+
+    def unpair_measurements(self, ids) -> None:
+        ids = set(ids)
+        pair_ids = {
+            m.pair_id for m in self.session.measurements
+            if m.id in ids and m.pair_id is not None
+        }
+        affected = [
+            m for m in self.session.measurements
+            if m.id in ids or m.pair_id in pair_ids
+        ]
+        changes = [
+            m for m in affected if m.pair_id is not None or m.pair_role is not None
+        ]
+        if not changes:
+            return
+        self.undo_stack.beginMacro("Unpair measurements")
+        for m in changes:
+            old = {"pair_id": m.pair_id, "pair_role": m.pair_role}
+            self.undo_stack.push(
+                _SetFields(
+                    self,
+                    m.id,
+                    old,
+                    {"pair_id": None, "pair_role": None},
+                    f"Unpair line #{m.id}",
+                )
+            )
+        self.undo_stack.endMacro()
 
     def set_note(self, mid: int, note: str) -> None:
         self._set_field(mid, "note", note, f"Edit note #{mid}")

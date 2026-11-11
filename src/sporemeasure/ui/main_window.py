@@ -82,12 +82,18 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
     def _act(self, text, slot, shortcut=None, checkable=False, tip=None) -> QAction:
         action = QAction(text, self)
+        sequence = None
         if shortcut is not None:
-            action.setShortcut(shortcut if isinstance(shortcut, QKeySequence) else QKeySequence(shortcut))
+            sequence = shortcut if isinstance(shortcut, QKeySequence) else QKeySequence(shortcut)
+            action.setShortcut(sequence)
         action.setCheckable(checkable)
-        if tip:
-            action.setToolTip(tip)
-            action.setStatusTip(tip)
+        hint = tip or text
+        if sequence is not None:
+            shortcut_text = sequence.toString(QKeySequence.SequenceFormat.NativeText)
+            hint = f"{hint} (Shortcut: {shortcut_text})"
+        if tip or sequence is not None:
+            action.setToolTip(hint)
+            action.setStatusTip(hint)
         action.triggered.connect(slot)
         return action
 
@@ -106,6 +112,13 @@ class MainWindow(QMainWindow):
         self.a_undo.setShortcut(S.Undo)
         self.a_redo = self.doc.undo_stack.createRedoAction(self, "&Redo")
         self.a_redo.setShortcut(S.Redo)
+        for action in (self.a_undo, self.a_redo):
+            hint = (
+                f"{action.text().replace('&', '')} (Shortcut: "
+                f"{action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)})"
+            )
+            action.setToolTip(hint)
+            action.setStatusTip(hint)
         self.a_delete = self._act("Delete selected lines", self.delete_selected, S.Delete)
 
         self.a_zoom_in = self._act("Zoom in", self.canvas.zoom_in, S.ZoomIn)
@@ -123,7 +136,7 @@ class MainWindow(QMainWindow):
         group.setExclusive(True)
         self.tool_actions: dict[Mode, QAction] = {}
         for mode, text, key, tip in (
-            (Mode.SELECT, "Select / pan", "S", "Select lines, drag their end points, drag the background to pan"),
+            (Mode.SELECT, "Select / pan", "S", "Select lines, drag a line to move it, drag end points to resize, drag the background to pan"),
             (Mode.MEASURE, "Measure", "M", "Drag on the image to draw a measurement line"),
             (Mode.CALIBRATE, "Calibrate", "C", "Draw a line along a known length to set the scale"),
         ):

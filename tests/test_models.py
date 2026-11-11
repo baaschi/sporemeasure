@@ -34,9 +34,19 @@ def test_calibration_dict_roundtrip_ignores_unknown_keys():
 
 
 def test_measurement_length_and_roundtrip():
-    m = Measurement(id=3, p1=(0, 0), p2=(3, 4), color="#00ff00", note="spore")
+    m = Measurement(
+        id=3, p1=(0, 0), p2=(3, 4), color="#00ff00", note="spore", pair_id=3, pair_role="length"
+    )
     assert m.length_px == pytest.approx(5.0)
     assert Measurement.from_dict(m.to_dict()) == m
+
+
+def test_session_q_value_uses_paired_length_and_width():
+    length = Measurement(id=1, p1=(0, 0), p2=(100, 0), pair_id=1, pair_role="length")
+    width = Measurement(id=2, p1=(0, 0), p2=(0, 50), pair_id=1, pair_role="width")
+    session = Session(measurements=[length, width])
+    assert session.q_value(length) == pytest.approx(2.0)
+    assert session.q_value(width) is None
 
 
 def test_session_length_unit_needs_calibration():

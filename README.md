@@ -37,6 +37,9 @@ On a minimal install Qt may need a few system libraries
    Everything is undoable (Ctrl+Z / Ctrl+Shift+Z).
 4. Add a note per line in the table (double-click the *Note* cell). Right-click a row to hide the
    label, change that line's color, or delete it.
+5. To group length and width measurements, select two rows and choose *Pair selected as length +
+   width…* from the context menu. The table summary then shows the notation range, single or average
+   length × width, and average Q for complete pairs.
 
 **3. Save and export**
 - *Save session* keeps image link, calibration and lines in a `*.sporemeasure.json` file.

@@ -20,6 +20,8 @@ class Measurement:
     color: str | None = None  # None = use the default line color
     label_visible: bool = True
     note: str = ""
+    pair_id: int | None = None
+    pair_role: str | None = None
 
     @property
     def length_px(self) -> float:
@@ -33,10 +35,16 @@ class Measurement:
             "color": self.color,
             "label_visible": self.label_visible,
             "note": self.note,
+            "pair_id": self.pair_id,
+            "pair_role": self.pair_role,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "Measurement":
+        pair_id = data.get("pair_id")
+        pair_role = data.get("pair_role")
+        if pair_id is None or pair_role not in ("length", "width"):
+            pair_id, pair_role = None, None
         return cls(
             id=int(data["id"]),
             p1=(float(data["p1"][0]), float(data["p1"][1])),
@@ -44,4 +52,6 @@ class Measurement:
             color=data.get("color"),
             label_visible=bool(data.get("label_visible", True)),
             note=str(data.get("note", "")),
+            pair_id=int(pair_id) if pair_id is not None else None,
+            pair_role=pair_role,
         )

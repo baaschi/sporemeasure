@@ -110,3 +110,17 @@ def test_csv_export_without_calibration_leaves_um_empty(tmp_path):
     export_csv(tmp_path / "o.csv", session)
     rows = list(csv.DictReader((tmp_path / "o.csv").open(encoding="utf-8")))
     assert rows[0]["length_um"] == ""
+
+
+def test_csv_export_includes_pair_and_q(tmp_path):
+    session = Session(
+        measurements=[
+            Measurement(id=1, p1=(0, 0), p2=(100, 0), pair_id=1, pair_role="length"),
+            Measurement(id=2, p1=(0, 0), p2=(0, 50), pair_id=1, pair_role="width"),
+        ]
+    )
+    export_csv(tmp_path / "paired.csv", session)
+    rows = list(csv.DictReader((tmp_path / "paired.csv").open(encoding="utf-8")))
+    assert rows[0]["pair_id"] == "1" and rows[0]["pair_role"] == "length"
+    assert rows[0]["q"] == "2.0000"
+    assert rows[1]["pair_role"] == "width" and rows[1]["q"] == ""

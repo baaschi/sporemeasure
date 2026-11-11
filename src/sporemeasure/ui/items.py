@@ -138,7 +138,7 @@ class MeasureLineItem(QGraphicsLineItem):
         self.label = LabelItem(self)
         self._sync_handles()
         if kind == "measure":
-            self.setFlag(_Flag.ItemIsSelectable, True)
+            self.setFlags(_Flag.ItemIsSelectable | _Flag.ItemIsMovable | _Flag.ItemSendsGeometryChanges)
             self.setZValue(10)
         else:  # calibration line: handles always visible, no label
             self.setZValue(60)
@@ -153,9 +153,11 @@ class MeasureLineItem(QGraphicsLineItem):
 
     def points(self):
         line = self.line()
-        return (line.x1(), line.y1()), (line.x2(), line.y2())
+        p1, p2 = self.mapToScene(line.p1()), self.mapToScene(line.p2())
+        return (p1.x(), p1.y()), (p2.x(), p2.y())
 
     def set_points(self, p1, p2) -> None:
+        self.setPos(0, 0)
         self.setLine(QLineF(QPointF(*p1), QPointF(*p2)))
         self._sync_handles()
         self._refresh_label()
@@ -232,6 +234,7 @@ class MeasureLineItem(QGraphicsLineItem):
     # ---- handle callbacks ----
     def handle_pressed(self) -> None:
         self._drag_start = self.points()
+        self.setFlag(_Flag.ItemIsMovable, False)
 
     def handle_moved(self) -> None:
         self.setLine(QLineF(self.h1.pos(), self.h2.pos()))
@@ -241,14 +244,36 @@ class MeasureLineItem(QGraphicsLineItem):
     def handle_released(self) -> None:
         old, new = self._drag_start, self.points()
         self._drag_start = None
+        self.setFlag(_Flag.ItemIsMovable, True)
         if old is not None and old != new:
             self.host.line_edited(self, old, new)
 
     def itemChange(self, change, value):
+        if change == _Change.ItemPositionChange and self.kind == "measure" and self.scene() is not None:
+            rect = self.scene().sceneRect()
+            line = self.line()
+            min_x, max_x = sorted((line.x1(), line.x2()))
+            min_y, max_y = sorted((line.y1(), line.y2()))
+            return QPointF(
+                min(max(value.x(), rect.left() - min_x), rect.right() - max_x),
+                min(max(value.y(), rect.top() - min_y), rect.bottom() - max_y),
+            )
         if change == _Change.ItemSelectedHasChanged and self.kind == "measure" and hasattr(self, "h1"):
             self.h1.setVisible(bool(value))
             self.h2.setVisible(bool(value))
         return super().itemChange(change, value)
+
+    def mousePressEvent(self, event) -> None:
+        self._drag_start = self.points()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        old, new = self._drag_start, self.points()
+        self._drag_start = None
+        if old is not None and old != new:
+            self.setPos(0, 0)
+            self.host.line_edited(self, old, new)
 
 
 class ScaleBarItem(QGraphicsItem):
