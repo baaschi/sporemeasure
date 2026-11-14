@@ -34,8 +34,8 @@ jobs:
             platform: linux-x86_64
           - os: windows-2022
             platform: windows-x86_64
-          - os: macos-14
-            platform: macos
+          # - os: macos-14
+          #   platform: macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
