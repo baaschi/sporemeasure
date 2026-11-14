@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 from html import escape
 from pathlib import Path
@@ -35,6 +36,12 @@ from .measurements_panel import MeasurementsPanel
 
 IMAGE_FILTER = "Images (*.jpg *.jpeg *.png *.tif *.tiff *.bmp);;All files (*)"
 SESSION_FILTER = "SporeMeasure sessions (*.sporemeasure.json);;JSON files (*.json)"
+
+
+def _file_dialog_options() -> QFileDialog.Option:
+    if sys.platform.startswith("linux"):
+        return QFileDialog.Option.DontUseNativeDialog
+    return QFileDialog.Option(0)
 
 
 class MainWindow(QMainWindow):
@@ -452,7 +459,9 @@ class MainWindow(QMainWindow):
         return image
 
     def _open_image_dialog(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open image", self.settings.last_dir, IMAGE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open image", self.settings.last_dir, IMAGE_FILTER, options=_file_dialog_options()
+        )
         if path:
             self.open_image(path)
 
@@ -471,7 +480,9 @@ class MainWindow(QMainWindow):
         return True
 
     def _open_session_dialog(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open session", self.settings.last_dir, SESSION_FILTER)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open session", self.settings.last_dir, SESSION_FILTER, options=_file_dialog_options()
+        )
         if path:
             self.open_session(path)
 
@@ -488,7 +499,9 @@ class MainWindow(QMainWindow):
                 self, "Image not found",
                 f"The image “{session.image_hint or 'unknown'}” could not be found. Please locate it.",
             )
-            found, _ = QFileDialog.getOpenFileName(self, "Locate image", self.settings.last_dir, IMAGE_FILTER)
+            found, _ = QFileDialog.getOpenFileName(
+                self, "Locate image", self.settings.last_dir, IMAGE_FILTER, options=_file_dialog_options()
+            )
             if not found:
                 return False
             session.image_path = str(Path(found).resolve())
@@ -527,7 +540,8 @@ class MainWindow(QMainWindow):
         if not self.doc.has_image:
             return False
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save session", self._default_name(SESSION_SUFFIX), SESSION_FILTER
+            self, "Save session", self._default_name(SESSION_SUFFIX), SESSION_FILTER,
+            options=_file_dialog_options(),
         )
         if not path:
             return False
@@ -562,7 +576,10 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ exports
     def export_csv_dialog(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export measurements", self._default_name(".csv"), "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export measurements", self._default_name(".csv"), "CSV (*.csv)",
+            options=_file_dialog_options(),
+        )
         if not path:
             return
         if not path.lower().endswith(".csv"):
@@ -577,7 +594,7 @@ class MainWindow(QMainWindow):
     def export_image_dialog(self) -> None:
         path, selected = QFileDialog.getSaveFileName(
             self, "Export annotated image", self._default_name("_annotated.png"),
-            "PNG (*.png);;JPEG (*.jpg *.jpeg)",
+            "PNG (*.png);;JPEG (*.jpg *.jpeg)", options=_file_dialog_options(),
         )
         if not path:
             return

@@ -4,8 +4,9 @@ import csv
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QContextMenuEvent, QColor, QImage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
+import sporemeasure.ui.main_window as main_window
 from sporemeasure.storage.calibration_store import CalibrationStore
 from sporemeasure.storage.settings_store import SettingsStore
 from sporemeasure.ui.canvas import Mode
@@ -51,6 +52,21 @@ def test_open_image(win, ruler_image):
     assert win.doc.has_image
     assert win.doc.session.image_size == (800, 600)
     assert "ruler.jpg" in win.windowTitle()
+
+
+def test_linux_open_image_dialog_uses_qt_dialog(win, monkeypatch):
+    monkeypatch.setattr(main_window.sys, "platform", "linux")
+    dialog_options = []
+
+    def fake_get_open_file_name(*args, **kwargs):
+        dialog_options.append(kwargs.get("options"))
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", fake_get_open_file_name)
+
+    win._open_image_dialog()
+
+    assert dialog_options == [QFileDialog.Option.DontUseNativeDialog]
 
 
 def test_calibrate_saves_named_calibration_and_shows_scale_bar(qtbot, win, ruler_image):
