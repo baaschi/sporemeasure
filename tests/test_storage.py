@@ -65,13 +65,20 @@ def test_settings_roundtrip(tmp_path):
     store = SettingsStore(tmp_path / "s.json")
     d = store.display()
     d.line_color = "#00ff00"
+    d.label_background_color = "#ffff00"
     d.font_size = 33
+    store.set_display(d)
+    d.summary_visible = True
+    d.summary_position = (124.5, 96.0)
     store.set_display(d)
     store.last_calibration_id = "abc"
     store.save()
     again = SettingsStore(tmp_path / "s.json")
     assert again.display().line_color == "#00ff00"
+    assert again.display().label_background_color == "#ffff00"
     assert again.display().font_size == 33
+    assert again.display().summary_visible
+    assert again.display().summary_position == (124.5, 96.0)
     assert again.last_calibration_id == "abc"
 
 
@@ -84,10 +91,22 @@ def test_session_roundtrip_uses_relative_image_path(tmp_path):
         image_path=str(image),
         image_size=(800, 600),
         calibration=Calibration.from_reference("400X", 100, 400, 800, 600),
-        measurements=[Measurement(id=1, p1=(1, 2), p2=(3, 4), note="a"), Measurement(id=5, p1=(0, 0), p2=(0, 9))],
+        measurements=[
+            Measurement(
+                id=1,
+                p1=(1, 2),
+                p2=(3, 4),
+                note="a",
+                label_background_color="#00ff00",
+                label_position=(123.5, 45.0),
+            ),
+            Measurement(id=5, p1=(0, 0), p2=(0, 9)),
+        ],
         next_id=6,
     )
     session.display.line_color = "#abcdef"
+    session.display.summary_visible = True
+    session.display.summary_position = (123.5, 45.0)
     save_session(session, folder / "sample.sporemeasure.json")
 
     # moving the whole folder keeps the relative link working
@@ -97,8 +116,12 @@ def test_session_roundtrip_uses_relative_image_path(tmp_path):
     assert loaded.image_path == str((moved / "sample.jpg").resolve())
     assert loaded.calibration.name == "400X"
     assert [m.id for m in loaded.measurements] == [1, 5]
+    assert loaded.measurements[0].label_background_color == "#00ff00"
+    assert loaded.measurements[0].label_position == (123.5, 45.0)
     assert loaded.next_id == 6
     assert loaded.display.line_color == "#abcdef"
+    assert loaded.display.summary_visible
+    assert loaded.display.summary_position == (123.5, 45.0)
 
 
 def test_session_with_missing_image_reports_hint(tmp_path):

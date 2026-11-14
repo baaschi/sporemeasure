@@ -48,8 +48,10 @@ On a minimal install Qt may need a few system libraries
 2. Press **M** (*Measure*) and drag across a spore. Repeat for as many spores as you like.
 3. Press **S** (*Select*) to click a line, drag its end points, or press Delete to remove it.
    Everything is undoable (Ctrl+Z / Ctrl+Shift+Z).
-4. Add a note per line in the table (double-click the *Note* cell). Right-click a row to hide the
-   label, change that line's color, or delete it.
+4. Add a note per line in the table (double-click the *Note* cell). Drag a length label on the image
+   to move it. Right-click a row in the measurements table to change its label background color,
+   hide the label, change the line color, or delete it. Set the default label background in
+   *View → Display settings…*; per-line background overrides can be reset to this default.
 5. To group length and width measurements, select two rows and choose *Pair selected as length +
    width…* from the context menu. The table summary then shows the notation range, single or average
    length × width, and average Q for complete pairs.
@@ -58,7 +60,9 @@ On a minimal install Qt may need a few system libraries
 - *Save session* keeps image link, calibration and lines in a `*.sporemeasure.json` file.
 - *Export measurements (CSV)* writes one row per line, including the lengths in px and µm.
 - *Export annotated image* writes the picture at its **full original resolution** with lines, labels
-  and scale bar drawn in (PNG or JPEG). *Copy annotated image* puts it on the clipboard.
+  and scale bar drawn in (PNG or JPEG). Right-click the image and enable **Show measurement
+  summary**, then drag the summary to position it; it is included in annotated-image exports.
+  *Copy annotated image* puts it on the clipboard.
 
 ### Controls
 

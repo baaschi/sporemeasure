@@ -270,12 +270,20 @@ class SettingsDialog(QDialog):
         self.decimals.setRange(0, 4)
         self.decimals.setValue(display.decimals)
         self.line_color = ColorButton(display.line_color)
+        self.label_background_enabled = QCheckBox("Use custom label background")
+        self.label_background_enabled.setChecked(display.label_background_color is not None)
+        self.label_background_color = ColorButton(
+            display.label_background_color or "#ffffff"
+        )
+        self.label_background_color.setEnabled(self.label_background_enabled.isChecked())
+        self.label_background_enabled.toggled.connect(self.label_background_color.setEnabled)
         self.show_labels = QCheckBox("Show length labels")
         self.show_labels.setChecked(display.show_labels)
 
         lines = QGroupBox("Lines and labels (sizes are in image pixels)")
         form = QFormLayout(lines)
         form.addRow("Line color:", self.line_color)
+        form.addRow(self.label_background_enabled, self.label_background_color)
         form.addRow("Line width:", self.line_width)
         form.addRow("Label font size:", self.font_size)
         form.addRow("Decimals:", self.decimals)
@@ -331,6 +339,11 @@ class SettingsDialog(QDialog):
         return replace(
             self._display,
             line_color=self.line_color.color(),
+            label_background_color=(
+                self.label_background_color.color()
+                if self.label_background_enabled.isChecked()
+                else None
+            ),
             line_width=self.line_width.value(),
             font_size=self.font_size.value(),
             decimals=self.decimals.value(),
