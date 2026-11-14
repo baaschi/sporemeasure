@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -23,6 +24,7 @@ from ..export.csv_export import export_csv
 from ..export.image_export import save_image
 from ..models import UNIT, Calibration
 from ..storage.calibration_store import CalibrationStore
+from ..storage.paths import config_dir
 from ..storage.session_io import SESSION_SUFFIX, load_session, save_session
 from ..storage.settings_store import SettingsStore
 from .canvas import Canvas, Mode
@@ -581,7 +583,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self, "About SporeMeasure",
             f"<b>SporeMeasure {__version__}</b><br>Measure the size of spores in microscopy pictures.<br><br>"
-            "Calibrations: ~/.config/sporemeasure/calibrations.json",
+            f"Calibrations: {escape(str(config_dir() / 'calibrations.json'))}",
         )
 
     def closeEvent(self, event) -> None:

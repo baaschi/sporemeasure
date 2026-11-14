@@ -8,7 +8,7 @@ from .paths import config_dir
 
 
 class SettingsStore:
-    """Application settings in ~/.config/sporemeasure/settings.json."""
+    """Application settings in the per-user application config directory."""
 
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else config_dir() / "settings.json"

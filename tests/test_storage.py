@@ -1,10 +1,30 @@
 import csv
 
+import pytest
+
 from sporemeasure.export.csv_export import export_csv
 from sporemeasure.models import Calibration, Measurement, Session
 from sporemeasure.storage.calibration_store import CalibrationStore
+from sporemeasure.storage.paths import config_dir
 from sporemeasure.storage.session_io import load_session, save_session
 from sporemeasure.storage.settings_store import SettingsStore
+
+
+def test_config_dir_preserves_linux_xdg_location(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    assert config_dir() == tmp_path / "sporemeasure"
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_config_dir_uses_qt_location_on_non_linux(platform, tmp_path, monkeypatch):
+    monkeypatch.setattr("sporemeasure.storage.paths.sys.platform", platform)
+    monkeypatch.setattr(
+        "sporemeasure.storage.paths.QStandardPaths.writableLocation",
+        lambda _: str(tmp_path),
+    )
+
+    assert config_dir() == tmp_path
 
 
 def test_calibration_store_persists(tmp_path):

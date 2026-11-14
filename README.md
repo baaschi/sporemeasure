@@ -1,13 +1,26 @@
 # SporeMeasure
 
-A small Linux desktop application for measuring the size of spores in microscopy pictures.
+A small cross-platform desktop application for measuring the size of spores in microscopy pictures.
 
 Load a picture of a calibration slide, draw a line over a known length, and save that as a named
 calibration (for example one per objective lens: *200X*, *400X*). Then open your spore pictures,
 pick the matching calibration, and draw lines across the spores. Every length is measured in µm and
 collected in a table with summary statistics.
 
-## Install and run
+## Download and run (no Python required)
+
+Versioned releases contain standalone packages for supported systems:
+
+- **Linux x86-64:** download and make the `.AppImage` executable, then run it. The AppImage is built
+  on Ubuntu 22.04.
+- **Windows x86-64:** extract the `.zip` and run `SporeMeasure.exe` from the extracted folder.
+- **macOS:** open the `.dmg` and drag `SporeMeasure.app` to Applications. Use the artifact whose
+  architecture matches your Mac.
+
+Packages include Python and PySide6. They are currently unsigned; Windows SmartScreen or macOS
+Gatekeeper may show a first-run warning.
+
+## Run from source
 
 Requires Python 3.10+ (developed on 3.12).
 
@@ -68,8 +81,10 @@ height), so the exported picture looks the same as on screen regardless of zoom 
   different resolution, for instance after a camera setting or crop change.
 - Lengths are always computed from the *active* calibration. Switch calibration and all lengths
   update; nothing is stored in µm inside a line.
-- Calibrations live in `~/.config/sporemeasure/calibrations.json` (back this file up if you like),
-  display preferences in `settings.json` next to it.
+- Calibrations and preferences live in the per-user application config directory. On Linux this
+  remains `$XDG_CONFIG_HOME/sporemeasure` (usually `~/.config/sporemeasure`); on Windows and macOS
+  it uses Qt's platform-specific application config directory. Back up `calibrations.json` to
+  preserve named calibrations.
 - Calibration precision depends on the reference line: use the longest clearly visible distance.
   Rule of thumb: a 1 px error on a 400 px line is 0.25 %, on a 40 px line 2.5 %.
 
@@ -79,6 +94,19 @@ height), so the exported picture looks the same as on screen regardless of zoom 
 pip install -e '.[dev]'
 pytest                      # runs headless (QT_QPA_PLATFORM=offscreen is set by the tests)
 ```
+
+### Build packages
+
+The CI release workflow builds on native Linux, Windows, and macOS runners. To build locally on
+the current OS, install the packaging extra and run:
+
+```bash
+pip install -e '.[packaging]'
+pyinstaller --noconfirm --clean packaging/sporemeasure.spec
+```
+
+The frozen build is written to `dist/`. Linux AppImage creation and platform release archives are
+handled by the CI workflow. To smoke-test a frozen build, launch it with `--smoke-test`.
 
 ```
 src/sporemeasure/

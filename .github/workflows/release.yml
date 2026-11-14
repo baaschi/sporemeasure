@@ -1,0 +1,121 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev,packaging]"
+      - run: python -m pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  build:
+    needs: tests
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+          - os: windows-2022
+            platform: windows-x86_64
+          - os: macos-14
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[packaging]"
+      - name: Build frozen application
+        run: pyinstaller --noconfirm --clean packaging/sporemeasure.spec
+      - name: Smoke-test Linux build
+        if: runner.os == 'Linux'
+        run: python packaging/smoke_test.py dist/SporeMeasure/SporeMeasure
+      - name: Smoke-test Windows build
+        if: runner.os == 'Windows'
+        run: python packaging/smoke_test.py dist/SporeMeasure/SporeMeasure.exe
+      - name: Smoke-test macOS build
+        if: runner.os == 'macOS'
+        run: python packaging/smoke_test.py dist/SporeMeasure.app/Contents/MacOS/SporeMeasure
+      - name: Build Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p AppDir/usr/lib/sporemeasure AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/scalable/apps
+          cp -a dist/SporeMeasure/. AppDir/usr/lib/sporemeasure/
+          cp packaging/AppRun AppDir/AppRun
+          cp packaging/sporemeasure.desktop AppDir/sporemeasure.desktop
+          cp packaging/sporemeasure.svg AppDir/sporemeasure.svg
+          cp packaging/sporemeasure.desktop AppDir/usr/share/applications/sporemeasure.desktop
+          cp packaging/sporemeasure.svg AppDir/usr/share/icons/hicolor/scalable/apps/sporemeasure.svg
+          chmod +x AppDir/AppRun
+          curl --fail --location --silent --show-error \
+            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage \
+            --output appimagetool
+          chmod +x appimagetool
+          mkdir -p dist/packages
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 \
+            ./appimagetool AppDir dist/packages/SporeMeasure-linux-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 python packaging/smoke_test.py \
+            dist/packages/SporeMeasure-linux-x86_64.AppImage
+      - name: Build Windows portable package
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Force dist/packages | Out-Null
+          Compress-Archive -Path dist/SporeMeasure -DestinationPath dist/packages/SporeMeasure-windows-x86_64.zip
+        shell: pwsh
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/packages
+          hdiutil create -volname SporeMeasure -srcfolder dist/SporeMeasure.app -ov -format UDZO \
+            "dist/packages/SporeMeasure-macos-${{ runner.arch }}.dmg"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: SporeMeasure-${{ matrix.platform }}
+          path: dist/packages/SporeMeasure-linux-x86_64.AppImage
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: SporeMeasure-${{ matrix.platform }}
+          path: dist/packages/SporeMeasure-windows-x86_64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: SporeMeasure-${{ matrix.platform }}-${{ runner.arch }}
+          path: dist/packages/SporeMeasure-macos-${{ runner.arch }}.dmg
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate release checksums
+        run: cd release-assets && sha256sum * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*

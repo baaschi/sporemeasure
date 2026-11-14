@@ -1,6 +1,6 @@
 # SporeMeasure – Project Plan
 
-A Linux desktop application for measuring the size of spores in microscopy pictures.
+A cross-platform desktop application for measuring the size of spores in microscopy pictures.
 
 ---
 
@@ -24,7 +24,6 @@ Load a microscopy picture, calibrate pixel size against a known length, then dra
 - Automatic spore detection / segmentation
 - Ellipse or polyline measurements, area measurement
 - Batch processing of many images
-- Windows / macOS builds (the chosen stack makes this easy later, but it is not a goal)
 
 ---
 
@@ -37,7 +36,7 @@ Load a microscopy picture, calibrate pixel size against a known length, then dra
 | Image loading | Qt `QImage` / Pillow | PNG, JPEG, TIFF, BMP; Pillow for EXIF/DPI and odd formats |
 | Persistence | JSON files | Human-readable, easy to back up and edit |
 | Export | CSV (measurements), PNG (annotated image) | Spreadsheet-friendly and shareable |
-| Packaging | AppImage (primary), optional Flatpak / `pip install` | Runs on most distros without installing dependencies |
+| Packaging | Proposed: PyInstaller bundles, with native release formats per OS | Users can run the app without installing Python |
 | Testing | `pytest` + `pytest-qt` | Unit tests for math/storage, smoke tests for UI |
 
 > Alternative considered: Tkinter (simpler, but weak zoom/pan and item handling) and a web app (unnecessary for a local desktop tool). Qt is the best fit.
@@ -194,7 +193,7 @@ Design notes:
 | **5. Labels and styling** | Length labels (global/per-line), line color, thickness, font size | R5, R6 |
 | **6. Persistence and export** | Session save/open, CSV export, annotated PNG export, statistics | – |
 | **7. Polish** | Keyboard shortcuts, error handling, resolution-mismatch warnings, HiDPI check, icons | – |
-| **8. Packaging** | AppImage build, README with usage guide, release v1.0 | – |
+| **8. Packaging** | Build and test standalone Linux, Windows, and macOS releases; publish installation and platform-support instructions | – |
 
 Each phase ends with a usable, testable build. Phases 1–3 give a working measuring tool; later phases add convenience and output.
 
@@ -240,16 +239,24 @@ Each phase ends with a usable, testable build. Phases 1–3 give a working measu
 | Image format | JPEG (support TIFF/PNG loading as a bonus, but JPEG is the target) |
 | Export | CSV only (no Excel/ODS) |
 | Measurement types | Straight lines only; length and width are measured as separate lines |
-| Distribution | Personal use for now; packaging can stay minimal (run from source or a simple AppImage later) |
+| Distribution | Target Linux, Windows, and macOS; end users should not need Python installed |
+| Packaging tool | PyInstaller, built natively on each target OS |
+| Release formats | Linux AppImage, Windows portable ZIP, macOS `.app` in a DMG |
 
 Consequences for the plan:
 - Units are fixed to µm, so the calibration model can drop the unit selector. Keep the `unit` field only if it is cheap to keep.
 - JPEG images mean EXIF metadata can be read for resolution and possibly objective info, which is a nice-to-have for the resolution-mismatch check.
-- Phase 8 (packaging) can be reduced to a README and a run instructions section; AppImage is optional.
+- Packaging is no longer optional or Linux-only. Python and PySide6 must be bundled so a user can install and run the app without a system Python.
+- Build separately on Linux, Windows, and macOS; PyInstaller output is not a cross-platform build artifact. Bundle and verify Qt plugins and other runtime dependencies on each OS.
+- Replace the Linux-only config path with an OS-appropriate per-user application config location while preserving existing Linux calibration and settings files where possible.
+- Choose and document supported OS versions and CPU architectures before release. A reasonable initial target is x86-64 on Linux and Windows, and both Apple Silicon and Intel Macs if build infrastructure permits.
+- Code signing/notarization is a release-readiness decision: unsigned packages can be used for initial testing, but Windows SmartScreen and macOS Gatekeeper may warn users. Production distribution should use Windows signing and Apple Developer ID signing/notarization where credentials are available.
 
 ## 11. Suggested next step
 
-With the decisions in section 10 settled, start **Phase 0–2**: a working viewer with line drawing and a measurements table. That is the foundation everything else builds on.
+The core application and CI packaging workflow are implemented. Validate the first native builds
+with a tagged release or a manual workflow run, then adjust the supported OS/architecture matrix
+based on those results.
 
 ---
 
@@ -269,7 +276,7 @@ end-to-end tests that drive the real window with simulated mouse input.
 | 5 Labels and styling | Done | Global and per-line label toggle, line color (selected or all), label font size, line width, decimals |
 | 6 Persistence and export | Done | Session files with relative image path, CSV, full-resolution annotated PNG/JPEG, clipboard copy, statistics |
 | 7 Polish | Mostly done | Shortcuts, resolution-mismatch warnings, short-calibration-line warning, unsaved-changes prompt, corrupt-config recovery |
-| 8 Packaging | Minimal | Runs from source via pip; AppImage deliberately skipped (personal use) |
+| 8 Packaging | Linux verified; native CI configured | Linux AppImage built and smoke-tested locally; Windows ZIP and macOS DMG await the first hosted runner validation |
 
 Deviations from the plan, kept deliberately small:
 - The separate `tools/` package was folded into `canvas.py` (a `Mode` enum with Select, Measure and Calibrate); the graphics items are in one `items.py`.
@@ -277,5 +284,61 @@ Deviations from the plan, kept deliberately small:
 - Each line also has its own note field (editable in the table) and is included in the CSV.
 
 Not done yet (candidates for a next iteration): autosave of unsaved sessions, a magnifier loupe for
-placing end points, reading the camera resolution from EXIF to auto-select a calibration, toolbar
-icons, AppImage/Flatpak packaging.
+placing end points, reading the camera resolution from EXIF to auto-select a calibration, and
+toolbar icons. Packaging is implemented but the first hosted native release build remains to be
+validated.
+
+---
+
+## 13. Cross-platform packaging plan
+
+The packaging goal is a downloadable application for Linux, Windows, and macOS that starts on a
+clean supported computer without Python or a separately installed PySide6. Python remains a
+build-time dependency only. Continue to support running from source for development.
+
+### Proposed approach
+
+- Use **PyInstaller** to collect the Python runtime, SporeMeasure modules, PySide6/Qt libraries,
+  Qt platform plugins, and other required runtime files. Build a separate package on each target OS;
+  do not expect one OS to produce another OS's runnable package.
+- Prefer a **one-directory PyInstaller build** as the initial baseline because it is easier to
+  diagnose and validate for a Qt application. Wrap it in the platform's familiar distribution
+  format rather than optimizing first for a single-file executable.
+- Produce a Linux **AppImage**, a Windows **installer** (or portable ZIP if installer scope is
+  deferred), and a macOS **`.app` bundled in a DMG**.
+- Use CI jobs on native OS runners to build, test, and attach platform-specific artifacts to a
+  versioned release. Include architecture in artifact names. Define exact OS/architecture support
+  and the oldest supported Linux baseline before implementation.
+
+### Work required
+
+1. **Make application data paths portable.** Replace the hard-coded Linux config-directory
+   assumption with Qt's standard per-user application config location (or an equivalent
+   OS-aware helper). Preserve the current XDG / `~/.config/sporemeasure` location on Linux and
+   provide a one-time migration or fallback so existing calibrations and settings are not lost.
+   Keep session files user-selected and portable.
+2. **Prepare the app for freezing.** Add a PyInstaller spec/build configuration, explicitly include
+   Qt platform plugins and any dynamically discovered resources, and set application name,
+   version, and icon metadata. Verify command-line image/session opening still works when frozen.
+3. **Create native packages.** Build AppImage on a compatible Linux baseline; build the Windows
+   portable ZIP on Windows; create the macOS app and DMG on macOS. Verify image dialogs,
+   clipboard access, fonts, and Qt platform plugins on each platform.
+4. **Automate release builds.** Add a CI workflow that runs the existing test suite, creates
+   platform/architecture artifacts, launches each packaged app in a smoke test, and uploads
+   artifacts to a release. Keep signing credentials out of the repository. Add signing and
+   macOS notarization when the required certificates and secrets are available.
+5. **Update user documentation.** Document supported OS versions and architectures, download and
+   installation steps, first-run security prompts, upgrades, and where settings/calibrations are
+   stored. Keep the source-install instructions for contributors separate from end-user install
+   instructions.
+
+### Acceptance checks
+
+- On a clean machine or VM for every supported OS/architecture, launch the packaged app with no
+  system Python and no project dependencies installed.
+- Open a supported image and an existing session, make and save a measurement, export results,
+  and confirm calibrations/settings persist after closing and reopening the app.
+- Confirm launch with an image/session path works, and verify Qt dialogs, clipboard export, and
+  application icons/rendering work in the packaged build.
+- Confirm packages install/run on the documented minimum OS versions, and publish checksums for
+  release downloads.
