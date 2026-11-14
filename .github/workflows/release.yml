@@ -45,6 +45,9 @@ jobs:
       - run: python -m pip install -e ".[packaging]"
       - name: Build frozen application
         run: pyinstaller --noconfirm --clean packaging/sporemeasure.spec
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes libegl1
       - name: Smoke-test Linux build
         if: runner.os == 'Linux'
         run: python packaging/smoke_test.py dist/SporeMeasure/SporeMeasure
