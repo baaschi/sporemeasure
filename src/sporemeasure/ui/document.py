@@ -230,6 +230,12 @@ class Document(QObject):
     def set_label_visible(self, ids, visible: bool) -> None:
         self._set_many(ids, "label_visible", visible, "Toggle labels")
 
+    def set_label_background_color(self, ids, color: str | None) -> None:
+        self._set_many(ids, "label_background_color", color, "Change label background")
+
+    def set_label_position(self, mid: int, position: Point | None) -> None:
+        self._set_field(mid, "label_position", position, f"Move label #{mid}")
+
     def set_line_color(self, ids, color: str | None) -> None:
         """Give specific lines their own color (None = back to the default)."""
         self._set_many(ids, "color", color, "Change line color")

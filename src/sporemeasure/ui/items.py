@@ -88,15 +88,26 @@ class LabelItem(QGraphicsItem):
         super().__init__(parent)
         self._text = ""
         self._color = QColor("white")
+        self._background_color: QColor | None = None
         self._font = _bold_font(12)
         self._rect = QRectF()
         self._pad = 3.0
+        self._drag_start: QPointF | None = None
         self.setZValue(15)
-        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setFlags(_Flag.ItemIsMovable | _Flag.ItemSendsGeometryChanges)
+        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
-    def set_content(self, text: str, color: QColor, font_px: float) -> None:
+    def set_content(
+        self,
+        text: str,
+        color: QColor,
+        font_px: float,
+        background_color: QColor | None = None,
+    ) -> None:
         self.prepareGeometryChange()
         self._text, self._color = text, color
+        self._background_color = background_color
         self._font = _bold_font(font_px)
         metrics = QFontMetricsF(self._font)
         self._pad = max(2.0, font_px * 0.25)
@@ -113,11 +124,41 @@ class LabelItem(QGraphicsItem):
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(contrast_color(self._color))
+        background = self._background_color or contrast_color(self._color)
+        painter.setBrush(background)
         painter.drawRoundedRect(self._rect, self._pad, self._pad)
         painter.setFont(self._font)
-        painter.setPen(self._color)
+        if self._background_color is None:
+            painter.setPen(self._color)
+        else:
+            luminance = (
+                0.299 * background.red()
+                + 0.587 * background.green()
+                + 0.114 * background.blue()
+            )
+            painter.setPen(QColor("black") if luminance > 140 else QColor("white"))
         painter.drawText(self._rect, Qt.AlignmentFlag.AlignCenter, self._text)
+
+    def mousePressEvent(self, event) -> None:
+        self._drag_start = self.pos()
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        if self._drag_start is not None and self._drag_start != self.pos():
+            self.parentItem().label_moved(self.pos())
+        self._drag_start = None
+
+    def itemChange(self, change, value):
+        if change == _Change.ItemPositionChange and self.scene() is not None:
+            rect = self.scene().sceneRect()
+            return QPointF(
+                min(max(value.x(), rect.left()), max(rect.left(), rect.right() - self._rect.width())),
+                min(max(value.y(), rect.top()), max(rect.top(), rect.bottom() - self._rect.height())),
+            )
+        return super().itemChange(change, value)
 
 
 class MeasureLineItem(QGraphicsLineItem):
@@ -133,6 +174,7 @@ class MeasureLineItem(QGraphicsLineItem):
         self._drag_start = None
         self._color = QColor("red")
         self._font_px = 12.0
+        self._label_position: QPointF | None = None
         self.h1 = HandleItem(self)
         self.h2 = HandleItem(self)
         self.label = LabelItem(self)
@@ -187,7 +229,16 @@ class MeasureLineItem(QGraphicsLineItem):
         painter.drawLine(self.line())
 
     # ---- style ----
-    def apply_style(self, color: QColor, width: float, font_px: float, text: str, show_label: bool) -> None:
+    def apply_style(
+        self,
+        color: QColor,
+        width: float,
+        font_px: float,
+        text: str,
+        show_label: bool,
+        label_background_color: QColor | None = None,
+        label_position: tuple[float, float] | None = None,
+    ) -> None:
         self._color, self._font_px = color, font_px
         pen = QPen(color, width)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -195,18 +246,43 @@ class MeasureLineItem(QGraphicsLineItem):
             pen.setStyle(Qt.PenStyle.DashLine)
         self.prepareGeometryChange()
         self.setPen(pen)
+        self._label_position = (
+            QPointF(*label_position) if label_position is not None else None
+        )
         if self.kind == "measure" and show_label:
             self.label.setVisible(True)
-            self.label.set_content(text, color, font_px)
-            self._place_label()
+            self.label.set_content(text, color, font_px, label_background_color)
+            if self._label_position is None:
+                self._place_label()
+            else:
+                self.label.setPos(self._label_position)
         else:
             self.label.setVisible(False)
         self.update()
 
     def _refresh_label(self) -> None:
         if self.kind == "measure" and self.label.isVisible():
-            self.label.set_content(self.host.format_length(self.length_px), self._color, self._font_px)
-            self._place_label()
+            m = self.host.doc.session.find(self.mid)
+            display = self.host.doc.session.display
+            background_value = (
+                m.label_background_color
+                if m and m.label_background_color
+                else display.label_background_color
+            )
+            background = QColor(background_value) if background_value else None
+            if background is not None and not background.isValid():
+                background = None
+            if background is not None and not background.isValid():
+                background = None
+            self.label.set_content(
+                self.host.format_length(self.length_px), self._color, self._font_px, background
+            )
+            if self._label_position is None:
+                self._place_label()
+
+    def label_moved(self, position: QPointF) -> None:
+        self._label_position = QPointF(position)
+        self.host.label_moved(self.mid, (position.x(), position.y()))
 
     def _place_label(self) -> None:
         """Put the label beside the middle of the line, on the upper side."""
@@ -272,7 +348,10 @@ class MeasureLineItem(QGraphicsLineItem):
         old, new = self._drag_start, self.points()
         self._drag_start = None
         if old is not None and old != new:
+            label_position = self.label.mapToScene(QPointF(0, 0))
             self.setPos(0, 0)
+            self.label.setPos(label_position)
+            self.label_moved(label_position)
             self.host.line_edited(self, old, new)
 
 
@@ -350,3 +429,75 @@ class ScaleBarItem(QGraphicsItem):
         painter.setBrush(self._color)
         x = self._pad + (self._content_w - self._bar_px) / 2
         painter.drawRect(QRectF(x, y, self._bar_px, self._thick))
+
+
+class SummaryItem(QGraphicsItem):
+    """Movable measurement summary overlay stored in image coordinates."""
+
+    def __init__(self, host) -> None:
+        super().__init__()
+        self.host = host
+        self._text = ""
+        self._font = _bold_font(12)
+        self._rect = QRectF()
+        self._pad = 6.0
+        self._color = QColor("white")
+        self._drag_start: QPointF | None = None
+        self.setZValue(55)
+        self.setFlags(_Flag.ItemIsMovable | _Flag.ItemSendsGeometryChanges)
+        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setVisible(False)
+
+    def configure(self, text: str, color: QColor, font_px: float, image_width: int) -> None:
+        self.prepareGeometryChange()
+        self._text, self._color = text, color
+        self._font = _bold_font(font_px)
+        self._pad = max(4.0, font_px * 0.5)
+        max_width = max(1.0, image_width * 0.7 - 2 * self._pad)
+        metrics = QFontMetricsF(self._font)
+        flags = int(Qt.TextFlag.TextWordWrap)
+        text_rect = metrics.boundingRect(QRectF(0, 0, max_width, 100000), flags, text)
+        self._rect = QRectF(
+            0,
+            0,
+            min(max_width, text_rect.width()) + 2 * self._pad,
+            text_rect.height() + 2 * self._pad,
+        )
+        self.update()
+
+    def boundingRect(self) -> QRectF:
+        return self._rect
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(contrast_color(self._color, 190))
+        painter.drawRoundedRect(self._rect, self._pad, self._pad)
+        painter.setFont(self._font)
+        painter.setPen(self._color)
+        painter.drawText(
+            self._rect.adjusted(self._pad, self._pad, -self._pad, -self._pad),
+            int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignLeft),
+            self._text,
+        )
+
+    def itemChange(self, change, value):
+        if change == _Change.ItemPositionChange and self.scene() is not None:
+            rect = self.scene().sceneRect()
+            return QPointF(
+                min(max(value.x(), rect.left()), max(rect.left(), rect.right() - self._rect.width())),
+                min(max(value.y(), rect.top()), max(rect.top(), rect.bottom() - self._rect.height())),
+            )
+        return super().itemChange(change, value)
+
+    def mousePressEvent(self, event) -> None:
+        self._drag_start = self.pos()
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        if self._drag_start is not None and self._drag_start != self.pos():
+            self.host.summary_moved(self.pos())
+        self._drag_start = None

@@ -3,11 +3,12 @@ from __future__ import annotations
 from enum import Enum
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QContextMenuEvent, QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsScene, QGraphicsView
 
 from .document import Document
-from .items import HandleItem, MeasureLineItem, ScaleBarItem
+from ..util.summary import measurement_summary
+from .items import HandleItem, LabelItem, MeasureLineItem, ScaleBarItem, SummaryItem
 
 MIN_LINE_PX = 3.0  # shorter drags are treated as accidental clicks
 MIN_ZOOM, MAX_ZOOM = 0.02, 40.0
@@ -26,6 +27,7 @@ class Canvas(QGraphicsView):
     selectionChangedIds = Signal(list)
     calibrationLineChanged = Signal(float)  # px length of the calibration line, -1 if cleared
     zoomChanged = Signal(float)
+    contextMenuRequested = Signal(object)
 
     def __init__(self, doc: Document, parent=None) -> None:
         super().__init__(parent)
@@ -45,6 +47,7 @@ class Canvas(QGraphicsView):
 
         self._pixmap_item = None
         self._scale_bar: ScaleBarItem | None = None
+        self._summary: SummaryItem | None = None
         self._items: dict[int, MeasureLineItem] = {}
         self._calib_item: MeasureLineItem | None = None
         self._rubber: QGraphicsLineItem | None = None
@@ -61,6 +64,13 @@ class Canvas(QGraphicsView):
         doc.measurementsReset.connect(self._rebuild_lines)
         doc.calibrationChanged.connect(self._restyle_all)
         doc.displayChanged.connect(self._restyle_all)
+        for signal in (
+            doc.measurementAdded,
+            doc.measurementRemoved,
+            doc.measurementChanged,
+            doc.measurementsReset,
+        ):
+            signal.connect(lambda *_: self._refresh_summary())
         self._scene.selectionChanged.connect(self._emit_selection)
 
     # ---- host interface used by the line items ----
@@ -76,6 +86,12 @@ class Canvas(QGraphicsView):
             self.doc.move_line(item.mid, new[0], new[1])
         else:
             self.calibrationLineChanged.emit(item.length_px)
+
+    def summary_moved(self, position: QPointF) -> None:
+        self.doc.update_display(summary_position=(position.x(), position.y()))
+
+    def label_moved(self, mid: int, position: tuple[float, float]) -> None:
+        self.doc.set_label_position(mid, position)
 
     # ---- modes ----
     @property
@@ -114,6 +130,7 @@ class Canvas(QGraphicsView):
         self._rubber = None
         self._pixmap_item = None
         self._scale_bar = None
+        self._summary = None
         image = self.doc.image
         if image.isNull():
             self._scene.setSceneRect(QRectF())
@@ -125,8 +142,11 @@ class Canvas(QGraphicsView):
         self._scene.setSceneRect(QRectF(0, 0, image.width(), image.height()))
         self._scale_bar = ScaleBarItem()
         self._scene.addItem(self._scale_bar)
+        self._summary = SummaryItem(self)
+        self._scene.addItem(self._summary)
         self._rebuild_lines()
         self._refresh_scale_bar()
+        self._refresh_summary()
         self.fit()
 
     def _rebuild_lines(self) -> None:
@@ -148,12 +168,21 @@ class Canvas(QGraphicsView):
     def _style_item(self, item: MeasureLineItem, m) -> None:
         display = self.doc.session.display
         height = self.doc.session.image_size[1]
+        background_color = (
+            QColor(m.label_background_color or display.label_background_color)
+            if m.label_background_color or display.label_background_color
+            else None
+        )
+        if background_color is not None and not background_color.isValid():
+            background_color = None
         item.apply_style(
             QColor(m.color or display.line_color),
             display.effective_line_width(height),
             display.effective_font_size(height),
             self.format_length(m.length_px),
             display.show_labels and m.label_visible,
+            background_color,
+            m.label_position,
         )
 
     def _on_added(self, m) -> None:
@@ -177,11 +206,32 @@ class Canvas(QGraphicsView):
             if m is not None:
                 self._style_item(item, m)
         self._refresh_scale_bar()
+        self._refresh_summary()
 
     def _refresh_scale_bar(self) -> None:
         if self._scale_bar is not None:
             w, h = self.doc.session.image_size
             self._scale_bar.configure(w, h, self.doc.session.display, self.doc.session.calibration)
+
+    def _refresh_summary(self) -> None:
+        if self._summary is None:
+            return
+        display = self.doc.session.display
+        width, height = self.doc.session.image_size
+        if width <= 0 or height <= 0:
+            self._summary.setVisible(False)
+            return
+        self._summary.configure(
+            measurement_summary(self.doc.session),
+            QColor(display.line_color),
+            display.effective_font_size(height),
+            width,
+        )
+        x, y = display.summary_position
+        x = min(max(0.0, x), max(0.0, width - self._summary.boundingRect().width()))
+        y = min(max(0.0, y), max(0.0, height - self._summary.boundingRect().height()))
+        self._summary.setPos(x, y)
+        self._summary.setVisible(display.summary_visible)
 
     # ---- selection ----
     def selected_ids(self) -> list[int]:
@@ -284,7 +334,9 @@ class Canvas(QGraphicsView):
             self._mode != Mode.SELECT
             and event.button() == Qt.MouseButton.LeftButton
             and self.has_image()
-            and not isinstance(self.itemAt(event.position().toPoint()), HandleItem)
+            and not isinstance(
+                self.itemAt(event.position().toPoint()), (HandleItem, LabelItem, SummaryItem)
+            )
         ):
             self._start = self._clamp(self.mapToScene(event.position().toPoint()))
             pen = QPen(QColor(CALIBRATION_COLOR if self._mode == Mode.CALIBRATE else self.doc.session.display.line_color), 2)
@@ -338,6 +390,13 @@ class Canvas(QGraphicsView):
             return
         super().mouseReleaseEvent(event)
 
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self.has_image():
+            self.contextMenuRequested.emit(event.globalPos())
+            event.accept()
+            return
+        super().contextMenuEvent(event)
+
     def leaveEvent(self, event) -> None:
         self.cursorMoved.emit(None)
         super().leaveEvent(event)
@@ -351,7 +410,7 @@ class Canvas(QGraphicsView):
 
     # ---- export ----
     def render_annotated(self) -> QImage:
-        """Render the image with lines, labels and scale bar at full resolution."""
+        """Render the image with lines, labels, scale bar and summary at full resolution."""
         w, h = self.doc.image.width(), self.doc.image.height()
         out = QImage(w, h, QImage.Format.Format_RGB32)
         out.fill(Qt.GlobalColor.black)

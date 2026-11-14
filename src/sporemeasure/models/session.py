@@ -37,11 +37,14 @@ class DisplaySettings:
     resolution."""
 
     line_color: str = "#ff3b30"
+    label_background_color: str | None = None
     line_width: float = 0.0
     font_size: int = 0
     show_labels: bool = True
     decimals: int = 2
     scale_bar: ScaleBarSettings = field(default_factory=ScaleBarSettings)
+    summary_visible: bool = False
+    summary_position: tuple[float, float] = (20.0, 20.0)
 
     def effective_font_size(self, image_height: int) -> int:
         return int(self.font_size) or max(10, round(image_height / 50))
@@ -56,6 +59,13 @@ class DisplaySettings:
     def from_dict(cls, data: dict | None) -> "DisplaySettings":
         data = dict(data or {})
         scale_bar = ScaleBarSettings.from_dict(data.pop("scale_bar", None))
+        position = data.get("summary_position", (20.0, 20.0))
+        if not isinstance(position, (list, tuple)) or len(position) != 2:
+            position = (20.0, 20.0)
+        try:
+            data["summary_position"] = (float(position[0]), float(position[1]))
+        except (TypeError, ValueError):
+            data["summary_position"] = (20.0, 20.0)
         return cls(scale_bar=scale_bar, **_known(cls, data))
 
 

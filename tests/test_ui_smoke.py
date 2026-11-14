@@ -2,8 +2,9 @@
 import csv
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QContextMenuEvent, QColor, QImage
+from PySide6.QtWidgets import QApplication
 
 from sporemeasure.storage.calibration_store import CalibrationStore
 from sporemeasure.storage.settings_store import SettingsStore
@@ -102,6 +103,109 @@ def test_labels_show_length_and_follow_calibration(qtbot, win, ruler_image):
     assert item.label.isVisible() and item.label.size()[1] > 40
 
 
+def test_label_can_change_background_and_be_moved(qtbot, win, ruler_image, monkeypatch):
+    open_and_calibrate(qtbot, win, ruler_image)
+    win.canvas.actual_size()
+    win._set_tool(Mode.MEASURE)
+    drag(qtbot, win, (100, 400), (500, 400))
+    measurement = win.doc.session.measurements[0]
+    item = win.canvas._items[measurement.id]
+
+    win.panel.select_ids([measurement.id])
+    class MenuAction:
+        def __init__(self, text):
+            self.text = text
+
+    class MenuStub:
+        def __init__(self, parent):
+            self.actions = []
+
+        def addAction(self, text):
+            action = MenuAction(text)
+            self.actions.append(action)
+            return action
+
+        def addSeparator(self):
+            pass
+
+        def exec(self, pos):
+            return next(
+                action for action in self.actions
+                if action.text == "Set label background color…"
+            )
+
+    monkeypatch.setattr("sporemeasure.ui.measurements_panel.QMenu", MenuStub)
+    monkeypatch.setattr(
+        "sporemeasure.ui.measurements_panel.QColorDialog.getColor",
+        lambda *args, **kwargs: QColor("#00ff00"),
+    )
+    win.panel._context_menu(QPoint())
+
+    assert measurement.label_background_color == "#00ff00"
+    assert item.label._background_color == QColor("#00ff00")
+    before = win.canvas.render_annotated()
+    bg_x = round(item.label.pos().x() + item.label._pad + 1)
+    bg_y = round(item.label.pos().y() + item.label._pad + 1)
+    # The sample is near the rounded, antialiased edge of the label background.
+    assert before.pixelColor(bg_x, bg_y).green() > 100
+
+    center = item.label.mapToScene(item.label.boundingRect().center())
+    old_position = item.label.pos()
+    drag(qtbot, win, (center.x(), center.y()), (250, 180))
+    assert measurement.label_position is not None
+    assert measurement.label_position != pytest.approx(
+        (old_position.x(), old_position.y()), abs=2
+    )
+    assert item.label.pos().x() == pytest.approx(measurement.label_position[0])
+
+    after = win.canvas.render_annotated()
+    bounds = item.label.boundingRect().toRect().translated(item.label.pos().toPoint())
+    assert any(
+        after.pixelColor(x, y) != before.pixelColor(x, y)
+        for x in range(bounds.left(), bounds.right())
+        for y in range(bounds.top(), bounds.bottom())
+    )
+    win.doc.undo_stack.undo()
+    assert measurement.label_position is None
+    win.doc.undo_stack.redo()
+    assert measurement.label_position is not None
+    win.doc.set_label_background_color([measurement.id], None)
+    assert measurement.label_background_color is None
+
+
+def test_display_settings_default_label_background(qtbot, win, ruler_image):
+    from sporemeasure.ui.dialogs import SettingsDialog
+
+    win.open_image(str(ruler_image))
+    dialog = SettingsDialog(win.doc.session.display, win)
+    assert not dialog.label_background_enabled.isChecked()
+    assert not dialog.label_background_color.isEnabled()
+
+    dialog.label_background_enabled.setChecked(True)
+    dialog.label_background_color._color = QColor("#123456")
+    updated = dialog.result_display()
+    assert updated.label_background_color == "#123456"
+
+    dialog.label_background_enabled.setChecked(False)
+    assert dialog.result_display().label_background_color is None
+
+
+def test_display_label_background_applies_when_no_measurement_override(qtbot, win, ruler_image):
+    open_and_calibrate(qtbot, win, ruler_image)
+    win.canvas.actual_size()
+    win._set_tool(Mode.MEASURE)
+    drag(qtbot, win, (100, 400), (500, 400))
+    measurement = win.doc.session.measurements[0]
+    win.doc.update_display(label_background_color="#00ff00")
+
+    item = win.canvas._items[measurement.id]
+    assert item.label._background_color == QColor("#00ff00")
+    win.doc.set_label_background_color([measurement.id], "#0000ff")
+    assert item.label._background_color == QColor("#0000ff")
+    win.doc.set_label_background_color([measurement.id], None)
+    assert item.label._background_color == QColor("#00ff00")
+
+
 def test_change_line_color_and_font_size(qtbot, win, ruler_image):
     open_and_calibrate(qtbot, win, ruler_image)
     win._set_tool(Mode.MEASURE)
@@ -182,7 +286,8 @@ def test_grouped_summary_uses_dimension_ranges_and_average_q(qtbot, win, ruler_i
     win.doc.pair_measurements(measurements[2].id, measurements[3].id)
 
     summary = win.panel.stats.text()
-    assert "n = 2 pairs · Basic Notation: 12–15 × 8–10 µm" in summary
+    assert "Basic Notation: 12–15 × 8–10 µm" in summary
+    assert "n = " not in summary
     assert "Average size: 13.5 × 9 µm" in summary
     assert "Average Q: 1.54" in summary
     assert session.q_value(measurements[0]) == pytest.approx(1.2)
@@ -295,6 +400,52 @@ def test_export_csv_and_annotated_image(qtbot, win, ruler_image, tmp_path):
     px = image.pixelColor(int(bar.pos().x() + bar.boundingRect().width() / 2), int(bar.pos().y() + bar.boundingRect().height() - 8))
     assert px.red() > 240 and px.green() > 240  # white scale bar drawn on dark backing
     assert win.canvas.calibration_line_length() == 0
+
+
+def test_summary_context_menu_move_and_export(qtbot, win, ruler_image):
+    open_and_calibrate(qtbot, win, ruler_image)
+    win.canvas.actual_size()
+    win._set_tool(Mode.MEASURE)
+    drag(qtbot, win, (100, 400), (500, 400))
+    without_summary = win.canvas.render_annotated()
+
+    local_pos = vp(win, 500, 500)
+    event = QContextMenuEvent(
+        QContextMenuEvent.Reason.Mouse,
+        local_pos,
+        win.canvas.viewport().mapToGlobal(local_pos),
+    )
+    QApplication.sendEvent(win.canvas.viewport(), event)
+    qtbot.waitUntil(
+        lambda: win._canvas_context_menu is not None
+        and win._canvas_context_menu.isVisible()
+    )
+    action = win._canvas_context_menu.actions()[0]
+    assert action.text() == "Show measurement summary"
+    action.trigger()
+    qtbot.waitUntil(lambda: win.canvas._summary.isVisible())
+
+    summary = win.canvas._summary
+    assert summary._text == win.panel.stats.text()
+    original_pos = summary.pos()
+    start = vp(win, original_pos.x() + 10, original_pos.y() + 10)
+    finish = vp(win, 250, 180)
+    qtbot.mousePress(win.canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(win.canvas.viewport(), finish)
+    qtbot.mouseRelease(win.canvas.viewport(), Qt.MouseButton.LeftButton, pos=finish)
+
+    assert summary.pos() != original_pos
+    assert win.doc.session.display.summary_position == (
+        summary.pos().x(),
+        summary.pos().y(),
+    )
+    annotated = win.canvas.render_annotated()
+    bounds = summary.boundingRect().toRect().translated(summary.pos().toPoint())
+    assert any(
+        annotated.pixelColor(x, y) != without_summary.pixelColor(x, y)
+        for x in range(bounds.left(), bounds.right())
+        for y in range(bounds.top(), bounds.bottom())
+    )
 
 
 def test_scale_bar_toggle_and_position(qtbot, win, ruler_image):

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import statistics
-
 from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -17,7 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import UNIT, Measurement, Session
+from ..models import UNIT
+from ..util.summary import measurement_summary
 from .document import Document
 
 COL_ID, COL_PAIR, COL_UNIT, COL_PX, COL_Q, COL_NOTE = range(6)
@@ -86,10 +85,8 @@ class MeasurementsPanel(QWidget):
         decimals = s.display.decimals
         self._syncing = True
         self.table.setRowCount(len(s.measurements))
-        values: list[float] = []
         for row, m in enumerate(s.measurements):
             length_unit = s.length_unit(m)
-            values.append(length_unit if length_unit is not None else m.length_px)
             q_value = s.q_value(m)
             cells = [
                 (COL_ID, str(m.id)),
@@ -113,80 +110,7 @@ class MeasurementsPanel(QWidget):
             if m.id in keep:
                 self.table.selectRow(row)
         self._syncing = False
-        grouped = self._grouped_stats_text(s.measurements, s, decimals)
-        self.stats.setText(
-            grouped if grouped is not None else self._stats_text(values, s.calibration is not None, decimals)
-        )
-
-    @classmethod
-    def _grouped_stats_text(
-        cls, measurements: list[Measurement], session: Session, decimals: int
-    ) -> str | None:
-        pairs: dict[int, dict[str | None, Measurement]] = {}
-        for measurement in measurements:
-            if measurement.pair_id is None:
-                continue
-            pair = pairs.setdefault(measurement.pair_id, {})
-            pair[measurement.pair_role] = measurement
-        if not pairs:
-            return None
-
-        complete_pairs: list[tuple[Measurement, Measurement]] = []
-        for pair in pairs.values():
-            length, width = pair.get("length"), pair.get("width")
-            if length is not None and width is not None:
-                complete_pairs.append((length, width))
-        if not complete_pairs:
-            return "No complete length/width pairs."
-
-        calibration = session.calibration
-        if calibration is None:
-            dimensions = [(length.length_px, width.length_px) for length, width in complete_pairs]
-            unit = "px"
-        else:
-            dimensions = [
-                (calibration.px_to_unit(length.length_px), calibration.px_to_unit(width.length_px))
-                for length, width in complete_pairs
-            ]
-            unit = UNIT
-        lengths, widths = zip(*dimensions)
-
-        def fmt(value: float) -> str:
-            return cls._format_stat(value, decimals)
-
-        notation = (
-            f"Basic Notation: {fmt(min(lengths))}–{fmt(max(lengths))} × "
-            f"{fmt(min(widths))}–{fmt(max(widths))} {unit}"
-        )
-        example = (
-            f"Average size: {fmt(statistics.fmean(lengths))} × "
-            f"{fmt(statistics.fmean(widths))} {unit}"
-        )
-        q_values = [session.q_value(length) for length, _ in complete_pairs]
-        q_values = [value for value in q_values if value is not None]
-        average_q = (
-            f"Average Q: {statistics.fmean(q_values):.2f}" if q_values else "Average Q: unavailable"
-        )
-        count = f"n = {len(dimensions)} pair" + ("" if len(dimensions) == 1 else "s")
-        text = f"{count} · {notation}\n{example}\n{average_q}"
-        return text if session.calibration is not None else text + "\n(no calibration: dimensions in pixels)"
-
-    @staticmethod
-    def _format_stat(value: float, decimals: int) -> str:
-        return f"{value:.{decimals}f}".rstrip("0").rstrip(".") if decimals else f"{value:.0f}"
-
-    @staticmethod
-    def _stats_text(values: list[float], calibrated: bool, decimals: int) -> str:
-        if not values:
-            return "No measurements yet."
-        unit = UNIT if calibrated else "px"
-        d = decimals if calibrated else 1
-        parts = [f"n = {len(values)}", f"mean {statistics.fmean(values):.{d}f} {unit}"]
-        if len(values) > 1:
-            parts.append(f"SD {statistics.stdev(values):.{d}f}")
-        parts += [f"min {min(values):.{d}f}", f"max {max(values):.{d}f}"]
-        text = " · ".join(parts)
-        return text if calibrated else text + "  (no calibration: values in pixels)"
+        self.stats.setText(measurement_summary(s))
 
     # ---- selection sync ----
     def select_ids(self, ids) -> None:
@@ -236,24 +160,37 @@ class MeasurementsPanel(QWidget):
             unpair = menu.addAction("Unpair selected measurements")
             menu.addSeparator()
         toggle = menu.addAction("Hide label" if first and first.label_visible else "Show label")
+        background = menu.addAction("Set label background color…")
+        reset_background = menu.addAction("Use automatic label background")
         color = menu.addAction("Set color…")
         reset = menu.addAction("Use default color")
         menu.addSeparator()
         delete = menu.addAction("Delete")
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
-        if chosen is toggle:
+        if chosen == toggle:
             self.doc.set_label_visible(ids, not (first and first.label_visible))
-        elif chosen is color:
+        elif chosen == background:
+            initial = (
+                QColor(first.label_background_color)
+                if first and first.label_background_color
+                else QColor("white")
+            )
+            picked = QColorDialog.getColor(initial, self, "Label background color")
+            if picked.isValid():
+                self.doc.set_label_background_color(ids, picked.name())
+        elif chosen == reset_background:
+            self.doc.set_label_background_color(ids, None)
+        elif chosen == color:
             picked = QColorDialog.getColor(QColor(first.color or self.doc.session.display.line_color), self)
             if picked.isValid():
                 self.doc.set_line_color(ids, picked.name())
-        elif chosen is reset:
+        elif chosen == reset:
             self.doc.set_line_color(ids, None)
-        elif chosen is delete:
+        elif chosen == delete:
             self.doc.remove_lines(ids)
-        elif chosen is pair:
+        elif chosen == pair:
             self._pair_selected(ids)
-        elif chosen is unpair:
+        elif chosen == unpair:
             self.doc.unpair_measurements(ids)
 
     def _pair_selected(self, ids: list[int] | None = None) -> None:

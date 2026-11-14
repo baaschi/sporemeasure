@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=SporeMeasure
+Comment=Measure spores in microscopy pictures
+Exec=AppRun
+Icon=sporemeasure
+Type=Application
+Categories=Science;
+Terminal=false

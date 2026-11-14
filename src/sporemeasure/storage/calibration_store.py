@@ -8,7 +8,7 @@ from .paths import config_dir
 
 
 class CalibrationStore:
-    """Named calibrations kept in ~/.config/sporemeasure/calibrations.json."""
+    """Named calibrations kept in the per-user application config directory."""
 
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else config_dir() / "calibrations.json"

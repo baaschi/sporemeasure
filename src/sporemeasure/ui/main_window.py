@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QSpinBox,
     QToolBar,
@@ -23,6 +25,7 @@ from ..export.csv_export import export_csv
 from ..export.image_export import save_image
 from ..models import UNIT, Calibration
 from ..storage.calibration_store import CalibrationStore
+from ..storage.paths import config_dir
 from ..storage.session_io import SESSION_SUFFIX, load_session, save_session
 from ..storage.settings_store import SettingsStore
 from .canvas import Canvas, Mode
@@ -45,6 +48,7 @@ class MainWindow(QMainWindow):
         self._session_file: Path | None = None
         self._calib_dialog: CalibrationDialog | None = None
         self._syncing_toolbar = False
+        self._canvas_context_menu: QMenu | None = None
 
         self.setCentralWidget(self.canvas)
         dock = QDockWidget("Measurements", self)
@@ -64,6 +68,7 @@ class MainWindow(QMainWindow):
         self.canvas.drawingLength.connect(self._on_drawing_length)
         self.canvas.zoomChanged.connect(lambda s: self.zoom_label.setText(f"{s * 100:.0f}%"))
         self.canvas.calibrationLineChanged.connect(self._on_calibration_line)
+        self.canvas.contextMenuRequested.connect(self._show_canvas_context_menu)
         self.doc.imageChanged.connect(self._on_image_changed)
         self.doc.calibrationChanged.connect(self._on_calibration_changed)
         self.doc.displayChanged.connect(self._sync_toolbar_from_display)
@@ -127,6 +132,7 @@ class MainWindow(QMainWindow):
         self.a_actual = self._act("Actual size (100%)", self.canvas.actual_size, "Ctrl+1")
         self.a_labels = self._act("Show length labels", self._toggle_labels, "L", checkable=True)
         self.a_scalebar = self._act("Show scale bar", self._toggle_scalebar, "B", checkable=True)
+        self.a_summary = self._act("Show measurement summary", self._toggle_summary, checkable=True)
         self.a_settings = self._act("Display settings…", self.show_settings)
 
         self.a_manage = self._act("Manage calibrations…", self.manage_calibrations)
@@ -156,7 +162,7 @@ class MainWindow(QMainWindow):
             m.addSeparator() if a is None else m.addAction(a)
         m = bar.addMenu("&View")
         for a in (self.a_zoom_in, self.a_zoom_out, self.a_fit, self.a_actual, None,
-                  self.a_labels, self.a_scalebar, None, self.a_settings):
+                  self.a_labels, self.a_scalebar, self.a_summary, None, self.a_settings):
             m.addSeparator() if a is None else m.addAction(a)
         m = bar.addMenu("&Tools")
         for a in self.tool_actions.values():
@@ -219,7 +225,7 @@ class MainWindow(QMainWindow):
     def _update_actions(self) -> None:
         has = self.doc.has_image
         for a in (self.a_save, self.a_save_as, self.a_csv, self.a_png, self.a_copy,
-                  self.a_zoom_in, self.a_zoom_out, self.a_fit, self.a_actual,
+                  self.a_summary, self.a_zoom_in, self.a_zoom_out, self.a_fit, self.a_actual,
                   self.tool_actions[Mode.MEASURE], self.tool_actions[Mode.CALIBRATE]):
             a.setEnabled(has)
 
@@ -279,6 +285,7 @@ class MainWindow(QMainWindow):
         self.font_spin.setValue(d.font_size)
         self.a_labels.setChecked(d.show_labels)
         self.a_scalebar.setChecked(d.scale_bar.visible)
+        self.a_summary.setChecked(d.summary_visible)
         self._syncing_toolbar = False
 
     def _choose_color(self) -> None:
@@ -305,6 +312,17 @@ class MainWindow(QMainWindow):
     def _toggle_scalebar(self, checked: bool) -> None:
         d = self.doc.session.display
         self.doc.set_display(replace(d, scale_bar=replace(d.scale_bar, visible=checked)))
+
+    def _toggle_summary(self, checked: bool) -> None:
+        if not self._syncing_toolbar:
+            self.doc.update_display(summary_visible=checked)
+
+    def _show_canvas_context_menu(self, global_pos) -> None:
+        menu = QMenu(self.canvas)
+        menu.addAction(self.a_summary)
+        self._canvas_context_menu = menu
+        menu.aboutToHide.connect(lambda: setattr(self, "_canvas_context_menu", None))
+        menu.popup(global_pos)
 
     def show_settings(self) -> None:
         dlg = SettingsDialog(self.doc.session.display, self)
@@ -581,7 +599,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self, "About SporeMeasure",
             f"<b>SporeMeasure {__version__}</b><br>Measure the size of spores in microscopy pictures.<br><br>"
-            "Calibrations: ~/.config/sporemeasure/calibrations.json",
+            f"Calibrations: {escape(str(config_dir() / 'calibrations.json'))}",
         )
 
     def closeEvent(self, event) -> None:

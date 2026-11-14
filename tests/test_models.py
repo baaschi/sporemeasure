@@ -35,7 +35,15 @@ def test_calibration_dict_roundtrip_ignores_unknown_keys():
 
 def test_measurement_length_and_roundtrip():
     m = Measurement(
-        id=3, p1=(0, 0), p2=(3, 4), color="#00ff00", note="spore", pair_id=3, pair_role="length"
+        id=3,
+        p1=(0, 0),
+        p2=(3, 4),
+        color="#00ff00",
+        label_background_color="#ffff00",
+        label_position=(120.5, 80.0),
+        note="spore",
+        pair_id=3,
+        pair_role="length",
     )
     assert m.length_px == pytest.approx(5.0)
     assert Measurement.from_dict(m.to_dict()) == m
@@ -64,10 +72,21 @@ def test_session_ids_are_monotonic():
 
 def test_display_defaults_scale_with_image():
     d = DisplaySettings()
+    assert d.label_background_color is None
     assert d.effective_font_size(3000) == 60
     assert d.effective_font_size(100) == 10  # lower bound
     assert d.effective_line_width(3500) == pytest.approx(7.0)
     assert DisplaySettings(font_size=24).effective_font_size(3000) == 24
+
+
+def test_display_summary_settings_roundtrip():
+    d = DisplaySettings.from_dict(
+        {"summary_visible": True, "summary_position": [120.5, 80]}
+    )
+
+    assert d.summary_visible
+    assert d.summary_position == (120.5, 80.0)
+    assert DisplaySettings.from_dict({"summary_position": ["bad"]}).summary_position == (20.0, 20.0)
 
 
 def test_display_from_dict_tolerates_garbage():
