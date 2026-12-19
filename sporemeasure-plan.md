@@ -262,7 +262,7 @@ based on those results.
 
 ## 12. Implementation status
 
-Version 0.1.0 implements **Phases 0–7** of the plan and all six requirements (R1–R6). It lives in the
+Version 1.0.0 implements **Phases 0–7** of the plan and all six requirements (R1–R6). It lives in the
 `sporemeasure/` project (see its `README.md`) and is covered by 54 automated tests, including
 end-to-end tests that drive the real window with simulated mouse input.
 
